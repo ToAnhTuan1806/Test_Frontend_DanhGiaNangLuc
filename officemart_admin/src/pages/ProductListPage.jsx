@@ -1,44 +1,73 @@
 import { useEffect, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import api from "../api/axiosClient.js";
 import ProductTable from "../components/ProductTable.jsx";
+import useProductSearch from "../hooks/useProductSearch.js";
 
 export default function ProductListPage() {
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [products, setProducts] = useState([]);
+  // Đọc tham số từ URL (chuẩn hoá page nếu < 1 hoặc không phải số)
+  const q = (searchParams.get("q") || "").trim();
+  const category = searchParams.get("category") || "";
+  const status = searchParams.get("status") || "";
+  const rawPage = Number(searchParams.get("page") || 1);
+  const page = Number.isInteger(rawPage) && rawPage >= 1 ? rawPage : 1;
+
+  const [searchText, setSearchText] = useState(q);
+  const [categories, setCategories] = useState([]);
   const [categoryMap, setCategoryMap] = useState({});
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
   const [deleting, setDeleting] = useState(null);
   const [toast, setToast] = useState(location.state?.toast || "");
 
-  async function loadProducts() {
-    setLoading(true);
-    setError("");
-    try {
-      const [res1, res2] = await Promise.all([
-        api.get("/products", { params: { page: 1, limit: 10 } }),
-        api.get("/categories"),
-      ]);
-      setProducts(res1.data.data);
+  // Gọi custom hook tìm kiếm (có AbortController)
+  const {
+    data: products,
+    setData: setProducts,
+    total,
+    loading,
+    error,
+  } = useProductSearch({ q, category, status, page }, reloadKey);
 
-      const map = {};
-      res2.data.forEach((c) => {
-        map[c.id] = c.name;
-      });
-      setCategoryMap(map);
-    } catch (err) {
-      setError(err.response?.data?.message || "Lỗi tải dữ liệu");
-    } finally {
-      setLoading(false);
-    }
-  }
+  const totalPages = Math.max(1, Math.ceil(total / 10));
 
+  // Tải danh sách danh mục 1 lần để đổ vào ô lọc và map tên danh mục
   useEffect(() => {
-    loadProducts();
+    async function loadCategories() {
+      try {
+        const res = await api.get("/categories");
+        setCategories(res.data);
+        const map = {};
+        res.data.forEach((c) => {
+          map[c.id] = c.name;
+        });
+        setCategoryMap(map);
+      } catch {
+        // Nếu lỗi danh mục vẫn cho trang chạy bình thường
+      }
+    }
+    loadCategories();
   }, []);
+
+  // Đồng bộ ô tìm kiếm khi người dùng bấm Back / Forward trình duyệt
+  useEffect(() => {
+    setSearchText(q);
+  }, [q]);
+
+  // Debounce 400ms: ngừng gõ 400ms mới ghi q lên URL và về trang 1
+  useEffect(() => {
+    const trimmed = searchText.trim();
+    if (trimmed === q) {
+      return;
+    }
+    const timerId = setTimeout(() => {
+      updateParams({ q: trimmed, page: 1 });
+    }, 400);
+    return () => clearTimeout(timerId);
+  }, [searchText, q]);
 
   useEffect(() => {
     if (!toast) {
@@ -49,6 +78,30 @@ export default function ProductListPage() {
     }, 3000);
     return () => clearTimeout(id);
   }, [toast]);
+
+  function updateParams(changes) {
+    const next = {
+      q,
+      category,
+      status,
+      page: String(page),
+      ...changes,
+    };
+    const cleaned = {};
+    if (next.q) {
+      cleaned.q = next.q;
+    }
+    if (next.category) {
+      cleaned.category = next.category;
+    }
+    if (next.status) {
+      cleaned.status = next.status;
+    }
+    if (Number(next.page) > 1) {
+      cleaned.page = String(next.page);
+    }
+    setSearchParams(cleaned);
+  }
 
   async function handleDelete() {
     await api.delete(`/products/${deleting.id}`);
@@ -71,6 +124,40 @@ export default function ProductListPage() {
         </button>
       </div>
 
+      {/* Thanh tìm kiếm & lọc */}
+      <div className="toolbar">
+        <input
+          type="text"
+          data-testid="search-input"
+          placeholder="Tìm theo tên hoặc SKU..."
+          value={searchText}
+          onChange={(e) => setSearchText(e.target.value)}
+        />
+
+        <select
+          data-testid="category-filter"
+          value={category}
+          onChange={(e) => updateParams({ category: e.target.value, page: 1 })}
+        >
+          <option value="">Tất cả danh mục</option>
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+
+        <select
+          data-testid="status-filter"
+          value={status}
+          onChange={(e) => updateParams({ status: e.target.value, page: 1 })}
+        >
+          <option value="">Tất cả trạng thái</option>
+          <option value="active">Đang bán</option>
+          <option value="inactive">Ngừng bán</option>
+        </select>
+      </div>
+
       {loading && <p data-testid="loading">Đang tải...</p>}
 
       {!loading && error && (
@@ -79,7 +166,7 @@ export default function ProductListPage() {
           <button
             type="button"
             data-testid="retry-button"
-            onClick={loadProducts}
+            onClick={() => setReloadKey((k) => k + 1)}
           >
             Thử lại
           </button>
@@ -91,11 +178,35 @@ export default function ProductListPage() {
       )}
 
       {!loading && !error && products.length > 0 && (
-        <ProductTable
-          products={products}
-          categoryMap={categoryMap}
-          onDelete={setDeleting}
-        />
+        <>
+          <ProductTable
+            products={products}
+            categoryMap={categoryMap}
+            onDelete={setDeleting}
+          />
+
+          <div className="pagination" data-testid="pagination">
+            <button
+              type="button"
+              data-testid="page-prev"
+              disabled={page <= 1}
+              onClick={() => updateParams({ page: page - 1 })}
+            >
+              Trước
+            </button>
+            <span data-testid="page-current">
+              {page} / {totalPages}
+            </span>
+            <button
+              type="button"
+              data-testid="page-next"
+              disabled={page >= totalPages}
+              onClick={() => updateParams({ page: page + 1 })}
+            >
+              Sau
+            </button>
+          </div>
+        </>
       )}
 
       {deleting && (
