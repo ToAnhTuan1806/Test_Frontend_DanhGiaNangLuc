@@ -105,6 +105,48 @@ body {
   color: #4b5563;
 }
 
+.field-error,
+.error-box p {
+  color: #dc2626;
+  font-size: 13px;
+  margin: 4px 0;
+}
+.form-group {
+  margin-bottom: 12px;
+}
+.form-group label {
+  display: block;
+  margin-bottom: 4px;
+}
+.form-group input,
+.form-group select {
+  width: 100%;
+  max-width: 400px;
+  padding: 6px;
+}
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.confirm-dialog {
+  background: #fff;
+  padding: 20px;
+  border-radius: 8px;
+}
+.toast {
+  position: fixed;
+  bottom: 20px;
+  right: 20px;
+  background: #111827;
+  color: #fff;
+  padding: 10px 16px;
+  border-radius: 6px;
+}
+
 @media (max-width: 767px) {
   .container {
     padding: 16px;
